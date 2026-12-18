@@ -71,22 +71,7 @@ fn apply_windows_layered_alpha(win: &tauri::WebviewWindow, alpha: u8) -> Result<
 pub fn set_window_background_blur(app: AppHandle, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        use tauri::utils::config::{WindowEffect, WindowEffectsConfig};
-        let effects = if enabled {
-            Some(WindowEffectsConfig {
-                effects: vec![WindowEffect::HudWindow],
-                state: None,
-                radius: None,
-                color: None,
-            })
-        } else {
-            Some(WindowEffectsConfig {
-                effects: vec![],
-                state: None,
-                radius: None,
-                color: None,
-            })
-        };
+        let effects = Some(blur_effects_config(enabled));
         for (_, win) in app.webview_windows() {
             win.set_effects(effects.clone()).map_err(|e| e.to_string())?;
         }
@@ -96,6 +81,21 @@ pub fn set_window_background_blur(app: AppHandle, enabled: bool) -> Result<(), S
         let _ = (&app, enabled);
     }
     Ok(())
+}
+
+/// vibrancy 配置构造平台无关：Windows 的 cargo test 门禁也编译这段逻辑，
+/// 堵住「mac 分支只有 CI 才编译」的盲区。..Default::default() 兜住 tauri-utils
+/// 后续新增字段（2.10.2 新增 interactive 曾咬断 mac CI 构建）。
+#[cfg(any(target_os = "macos", test))]
+fn blur_effects_config(enabled: bool) -> tauri::utils::config::WindowEffectsConfig {
+    tauri::utils::config::WindowEffectsConfig {
+        effects: if enabled {
+            vec![tauri::utils::WindowEffect::HudWindow]
+        } else {
+            vec![]
+        },
+        ..Default::default()
+    }
 }
 
 /// 应用图标变体：每个窗口 set_icon（任务栏 / 窗口图标即时生效）。
@@ -182,6 +182,16 @@ mod tests {
             .and_then(|value| value.strip_suffix(';'))
             .unwrap();
         assert_eq!(serde_json::from_str::<String>(literal).unwrap(), clone);
+    }
+
+    /// mac 专属分支的构造逻辑在 Windows 测试门禁下也真实编译（tauri-utils 类型平台无关）。
+    #[test]
+    fn blur_config_hud_window_and_default_fields() {
+        let on = blur_effects_config(true);
+        assert_eq!(on.effects, vec![tauri::utils::WindowEffect::HudWindow]);
+        assert!(!on.interactive);
+        assert!(on.state.is_none() && on.radius.is_none() && on.color.is_none());
+        assert!(blur_effects_config(false).effects.is_empty());
     }
 }
 

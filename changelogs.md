@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-18 — 修复 mac CI 构建：毛玻璃分支适配 tauri-utils 2.10.2
+
+- 背景：GitHub Actions mac arm 构建报 3 错（window.rs）：`tauri::utils::config::WindowEffect` 变私有导入（E0603）、`WindowEffectsConfig` 缺新增字段 `interactive`（E0063×2）。本地 Windows 构建一直绿的原因：这段代码在 `#[cfg(target_os = "macos")]` 分支里，Windows 宿主从不编译它——mac 分支是本地门禁盲区，CI 才第一次真编译。依赖版本无漂移：本地 Cargo.lock 与 CI 同为 tauri-utils 2.10.2 / tauri 2.12.5。
+- 修复（commands/window.rs）：①`WindowEffect` 改从 crate 根公开路径 `tauri::utils::WindowEffect` 导入（2.10.2 起 config.rs 只私有 use，lib.rs `pub use window_effects::{WindowEffect, ...}`）；②配置构造抽成平台无关 helper `blur_effects_config(enabled)`，字段用 `..Default::default()` 兜底（WindowEffectsConfig derive Default；interactive 默认 false，HudWindow 非 Liquid Glass 不受影响，行为与旧版一致），tauri-utils 后续再加字段不会咬断构造；③helper 挂 `cfg(any(target_os = "macos", test))` + 单测 blur_config_hud_window_and_default_fields——Windows 的 cargo test 门禁现在真实编译这段构造逻辑（tauri-utils 类型平台无关），堵住盲区。mac 分支本体只剩 set_effects 调用（该 API 无变化）。
+- 排查确认：全仓 `utils::config::` 引用仅此一处；其余 mac cfg 文件（cli/discovery/localfs/session_logs/update/keyring_store/secret/serial）CI 同轮类型检查未报错；HudWindow 变体仍在且未弃用。
+- 踩坑经验：跨平台 cfg 分支的 API 用法在单平台开发机上永远不编译，依赖升级后漂移只能等 CI 爆。对策：把「构造/纯逻辑」部分抽出 cfg 到平台无关（或 any(平台, test)）并补单测，让本地门禁覆盖；平台专属的系统调用留在 cfg 内。
+- 门禁：cargo test --lib 1087✓/0 失败（+1 测试）/ cargo check✓ / CLI check✓ / test:run 85 文件 951✓ / npm build✓。Windows exe 行为不变（helper 不进 Windows 非测试构建），无需重建；mac 产物由 CI 推送后重跑验证。
+
+---
+
 ## 2026-11-21 — MCP 优化 B 档：fs_grep 原生优先、fs_patch 行锚定、build_run 运行中尾部预览
 
 - 背景：A 档闭环并 WSL 复验通过后，用户确认 B 档「三项全做」「rg 双扫精确 total」「build 尾部 2s poller」。fs_glob mtime 已在 A 档做完，B 档剩三项。fs_apply_diff 不在本轮选单；batch 扩围维持不做（审批语义）。
