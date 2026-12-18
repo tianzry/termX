@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-18 — CI 产物可见性修复：发布模式也留存 run 页 Artifacts
+
+- 背景：mac 修复后用户 dispatch 填 tag=v1.0 触发 run #19，三平台编译全绿、「构建并发布」步骤全 success，但用户找不到产物（run 页 Artifacts 空、仓库侧栏无 Release、tags API 空）。
+- 诊断（GitHub API 取证 + tauri-action dev 源码核对）：产物其实已上传——workflow 设 `releaseDraft: true`，tauri-action getOrCreateRelease 创建的是**草稿 Release「termX v1.0」**；GitHub 对草稿不建 tag ref、不公开显示（release-please 文档印证），仓库侧栏与公开 releases API 都看不到，只有 owner 在 /releases 页见 Draft 徽章。而 workflow 自己的 upload-artifact 步骤挂 `if: is_release == 'false'`，发布模式被跳过 → run 页也空。三处皆空造成「没上传」错觉。
+- 修复（用户拍板「保留草稿 + run 页产物」）：upload-artifact 步骤去掉 is_release 条件，两种模式成功构建后都在 run 页留存产物；头部触发注释补草稿语义说明（Publish 后才建 tag 公开）。releaseDraft/tagName 表达式/矩阵逻辑均未动。
+- 踩坑经验：tauri-action 的 releaseDraft:true 产物去向是草稿 Release，公开 API（tags/releases）与仓库侧栏全不可见——排查「CI 产物失踪」先查 /releases 页 Draft 徽章，再看步骤 conclusion 区分「没上传」与「上传了但看不见」。草稿不建 tag 是 GitHub 平台行为，非 action bug。
+- 门禁：纯 workflow YAML 改动（无应用代码），js-yaml 全文解析✓ + 步骤结构断言✓（upload 无 if、tagName 表达式原样）。v1.0 产物无需重跑：草稿里已全量，可直接下载或 Publish。
+
+---
+
 ## 2026-12-18 — 修复 mac CI 构建：毛玻璃分支适配 tauri-utils 2.10.2
 
 - 背景：GitHub Actions mac arm 构建报 3 错（window.rs）：`tauri::utils::config::WindowEffect` 变私有导入（E0603）、`WindowEffectsConfig` 缺新增字段 `interactive`（E0063×2）。本地 Windows 构建一直绿的原因：这段代码在 `#[cfg(target_os = "macos")]` 分支里，Windows 宿主从不编译它——mac 分支是本地门禁盲区，CI 才第一次真编译。依赖版本无漂移：本地 Cargo.lock 与 CI 同为 tauri-utils 2.10.2 / tauri 2.12.5。

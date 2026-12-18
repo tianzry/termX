@@ -3,7 +3,8 @@ name: Release
 # 触发方式：
 #   1) 推送 v* 标签（如 v0.1.0）→ 发布版：三平台（Windows/Linux/macOS）全量编译并创建草稿 Release
 #   2) 手动触发（workflow_dispatch）：
-#      - 填 tag → 视为发布版，三平台全量编译 + 创建 Release
+#      - 填 tag → 视为发布版，三平台全量编译 + 创建草稿 Release（/releases 页 Draft 徽章，
+#        手动 Publish 后才建 tag 并公开）；产物同时留存 run 页 Artifacts 区
 #      - 留空 → 仅 Windows x64 编译，产物作为 workflow artifact 留存（日常快速验证用）
 on:
   push:
@@ -166,9 +167,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "签名校验失败: $($f.FullName)" }
           }
 
-      # 非发布版（未打 tag / 手动且未填 tag）时，仅把产物作为 workflow artifact 留存
+      # 无论是否发布版都在 run 页留存一份产物：草稿 Release 不公开可见
+      # （不建 tag、仓库侧栏不显示），发布模式下 run 页必须有可下载产物。
       - name: 上传构建产物
-        if: needs.plan.outputs.is_release == 'false'
         uses: actions/upload-artifact@v7
         with:
           name: termX-${{ matrix.label }}
