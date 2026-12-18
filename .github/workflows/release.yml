@@ -146,7 +146,7 @@ jobs:
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           releaseName: "termX ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
-          releaseBody: '自动构建产物：Windows（msi/nsis）、Linux（deb/appimage）、macOS ARM64（dmg/app）。'
+          releaseBody: '自动构建产物：Windows（msi/nsis）、Linux（deb/appimage）、macOS ARM64（dmg/app，ad-hoc 签名；首次打开如提示无法验证开发者，请右键 → 打开）。'
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
@@ -166,6 +166,22 @@ jobs:
             & $signtool.FullName verify /pa /v $f.FullName
             if ($LASTEXITCODE -ne 0) { throw "签名校验失败: $($f.FullName)" }
           }
+
+      # macOS：tauri.conf.json 已配置 signingIdentity "-"（ad-hoc），bundler 打包时自动
+      # codesign --force -s -。ARM64 未签名应用会被 Gatekeeper 判「已损坏」，ad-hoc 是最低门槛。
+      # 此处校验签名真实生效（adhoc + 深度校验），防止配置回退后产物再次「损坏」。
+      - name: 校验 macOS ad-hoc 签名
+        if: startsWith(matrix.platform, 'macos')
+        run: |
+          set -euo pipefail
+          apps=$(find src-tauri/target -type d -name '*.app' -path '*release/bundle/macos*')
+          if [ -z "$apps" ]; then echo '未找到 .app 产物'; exit 1; fi
+          for app in $apps; do
+            echo "校验: $app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dvv "$app" 2>&1 | tee /tmp/codesign-info.txt
+            grep -q 'Signature=adhoc' /tmp/codesign-info.txt || { echo '产物不是 ad-hoc 签名'; exit 1; }
+          done
 
       # 无论是否发布版都在 run 页留存一份产物：草稿 Release 不公开可见
       # （不建 tag、仓库侧栏不显示），发布模式下 run 页必须有可下载产物。

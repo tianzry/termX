@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-18 — mac 产物「应用已损坏」修复：bundle.macOS ad-hoc 签名 + CI 签名校验
+
+- 背景：CI 编译出的 mac 应用打开提示「已损坏」。用户在 mac 真机验证：tauri.conf.json 的 bundle 下加 macOS ad-hoc 签名身份即恢复正常。根因：此前 bundle 无 macOS 签名配置（signingIdentity 缺省 None），bundler 直接跳过 codesign；ARM64 macOS 要求可执行文件至少带 ad-hoc 签名，未签名产物被 Gatekeeper 判「已损坏」。
+- 源码链路核实（tauri-bundler app.rs/sign.rs + tauri-macos-sign keychain.rs，dev 分支）：`keychain(Some(identity))` 不查证书直接构造 → `codesign --force -s <identity>`；`"-"` 是 codesign 原生 ad-hoc 值，无需钥匙串/证书；hardenedRuntime 默认 true 追加 `--options runtime`（ad-hoc 兼容）；无 APPLE_* 凭据时 notarize_auth 回 MissingCredentials → 仅 warning 跳过公证，CI 不会失败。Windows 签名步骤只注入 bundle.windows，与 macOS 配置互不干扰。
+- 修复：①tauri.conf.json `bundle.macOS.signingIdentity: "-"`；②release.yml 新增「校验 macOS ad-hoc 签名」步骤（对齐 Windows 签名校验思路）：find 出 release/bundle/macos 下 .app，`codesign --verify --deep --strict` + 断言 `codesign -dvv` 输出含 `Signature=adhoc`，防配置回退后产物再次「损坏」而 CI 无感知；③releaseBody 补 ad-hoc 说明与首次打开指引。
+- 边界说明：ad-hoc 解决「已损坏」（签名存在性），但浏览器下载带 com.apple.quarantine，首次打开仍可能提示「无法验证开发者」→ 右键 → 打开（或 xattr -d com.apple.quarantine）。彻底免提示需 Developer ID 证书 + 公证（APPLE_CERTIFICATE/APPLE_ID 等 secrets），属后续可选项，本轮不做。
+- 踩坑经验：mac「应用已损坏」≠ 文件真损坏，ARM64 上首先是「缺签名」的 Gatekeeper 话术；tauri 默认不签名（identity None 即跳过），跨平台 CI 产物要在 bundler 层显式给最低签名身份，并加产物签名校验步骤把「配置在但没生效」挡在发布前。
+- 门禁：cargo test --lib 1087✓/0 失败 / cargo check✓ / test:run 85 文件 951✓ / npm build✓；js-yaml 全文解析✓ + 结构断言✓（signingIdentity="-"、校验步骤 if=startsWith(matrix.platform,'macos')）。Windows 产物行为不变（macOS 配置仅 mac 打包读取）；mac 产物待下次 tag/dispatch 运行验证 ad-hoc 生效。
+
+---
+
 ## 2026-12-18 — CI 产物可见性修复：发布模式也留存 run 页 Artifacts
 
 - 背景：mac 修复后用户 dispatch 填 tag=v1.0 触发 run #19，三平台编译全绿、「构建并发布」步骤全 success，但用户找不到产物（run 页 Artifacts 空、仓库侧栏无 Release、tags API 空）。
