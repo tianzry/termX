@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-27 — 串口 / Telnet 会话内高亮规则持久化到主机档案
+
+- 背景：用户要求新建分支实现——会话里（工具栏高亮浮层）定义的高亮规则要保存到会话对应的 profile，关闭后重开仍生效。原实现只有 SSH 走档案持久化；串口 / Telnet 即便从已保存主机打开，浮层也只维护会话级 state，关窗即丢（提示语「本类型终端没有主机级规则」）。
+- 修改点（纯前端 TerminalPane.tsx）：新增 `highlightProfileId` 派生——SSH 取 `connector.profileId`、串口取 `connector.profileId`（从已保存主机打开时携带）、Telnet 取 `connector.session.profileId`；高亮规则加载 effect、`highlightUiRules/Enabled` 目标集、`updateToolbarHighlightRules` 写回、`highlightRuntime` 合成、浮层提示语与空态文案共六处判定从 `sshProfileId` 换成 `highlightProfileId`。有档案即复用 profile 既有 `keyword_highlight_enabled/_rules` 字段（schema v50 列，后端 db/profile.rs 本就协议无关，无需迁移与新 command）；本地终端与临时连接无档案，维持会话级旧行为。
+- 语义：规则写回走 updateProfile + `subscribeHostKeywordHighlightChanged` 广播，多窗格同主机实时同步；断开后由 `status === "connected"` 门槛回落全局规则（与 SSH 一致）。
+- 踩坑经验：持久化改造优先找「同构字段已有的通路」——档案列、getProfile/updateProfile、变更广播、运行时合成函数全都现成，改动收敛为一个派生 id + 六处判定替换；把 `sshProfileId` 直接复用到非 SSH 分支会连带把 OSC7/自动日志等 SSH 专属逻辑搅进来，判定变量必须按用途拆分。
+- 门禁：test:run 85 文件 953✓ / npm build✓（纯前端，无 Rust 改动）。分支 feat/keyword-highlight-profile。待人工：已保存串口/Telnet 主机 → 浮层加规则 → 关闭重开会话规则仍在；临时连接仍显示会话级提示。
+
+---
+
 ## 2026-12-27 — 修复「自动选择」登录方式下密码不保存导致登录失败
 
 - 背景：用户反馈新建 SSH 主机时登录方式选「自动选择」、填了密码，保存后登录失败。核实属实，双端各断一环：①前端 VaultView 保存时 `secret` 只在 `effType === "password" || "interactive"` 分支取值，auto 映射为 `agent` 类型后输入的密码被静默丢弃（既不写 SecretStore，编辑回显掩码也不认 agent 类型）；②后端 auth.rs `CredentialType::Agent` 分支只走 `authenticate_with_agent_or_default_keys`（agent → ~/.ssh 默认密钥），完全忽略 `credential.secret`——即便存了密码也不会参与认证。agent/默认密钥都不可用时直接失败。

@@ -398,6 +398,18 @@ export function TerminalPane({
 }: Props) {
   const isSsh = tab.connector.kind === "ssh";
   const sshProfileId = tab.connector.kind === "ssh" ? tab.connector.profileId : null;
+  /**
+   * 高亮规则的持久化目标档案：SSH / 已保存串口 / 已保存 Telnet 都写回对应
+   * profile 的 keyword_highlight_* 字段；本地终端与临时连接无档案，维持会话级。
+   */
+  const highlightProfileId =
+    tab.connector.kind === "ssh"
+      ? tab.connector.profileId
+      : tab.connector.kind === "serial"
+        ? (tab.connector.profileId ?? null)
+        : tab.connector.kind === "telnet"
+          ? (tab.connector.session.profileId ?? null)
+          : null;
   /** 终端编码按主机持久化的 key：SSH 用 profileId，Telnet 用来源档案 id。 */
   const encodingProfileId =
     tab.connector.kind === "ssh"
@@ -550,7 +562,7 @@ export function TerminalPane({
   const [hostHighlightEnabled, setHostHighlightEnabled] = useState(false);
   const [hostHighlightRules, setHostHighlightRules] = useState<KeywordHighlightRule[]>([]);
   /**
-   * 无主机级规则的终端（本地 / 串口 / Telnet）由工具栏浮层维护的会话级规则：
+   * 无档案的终端（本地 / 临时串口 / 临时 Telnet）由工具栏浮层维护的会话级规则：
    * 只追加着色，不写回设置页；行过滤也只认这一组规则。
    */
   const [sessionHighlightEnabled, setSessionHighlightEnabled] = useState(true);
@@ -575,11 +587,12 @@ export function TerminalPane({
 
   /**
    * 拉取本主机的高亮规则；主机编辑器保存后广播 profileId，已开终端重拉
-   * （无需重启）。主机级规则仅 SSH 有（主机编辑器也只对其可见）；
-   * 本地 / 串口 / Telnet 恒为空，只用全局规则。
+   * （无需重启）。持久化目标 = highlightProfileId（SSH / 已保存串口 / 已保存
+   * Telnet 共用 profile 的 keyword_highlight_* 字段）；本地与临时连接恒为空，
+   * 只用全局规则 + 会话级规则。
    */
   useEffect(() => {
-    const profileId = sshProfileId;
+    const profileId = highlightProfileId;
     if (!profileId) {
       setHostHighlightEnabled(false);
       setHostHighlightRules([]);
@@ -611,7 +624,7 @@ export function TerminalPane({
       disposed = true;
       unsubscribe();
     };
-  }, [sshProfileId]);
+  }, [highlightProfileId]);
   /** 片段 / 脚本列表（P0 #5）：右键插入与快捷键，均只写入本窗格自己的会话。 */
   const [snippets, setSnippets] = useState<api.Snippet[]>([]);
   /** 自动触发用最新快照（异步回调里避免闭包旧值）。 */
@@ -2211,12 +2224,13 @@ export function TerminalPane({
   }, []);
 
   /**
-   * 工具栏浮层的目标规则集：SSH 编辑主机级规则（主机级追加不回退）；
-   * 本地终端 / 串口 / Telnet 没有主机级规则，改为维护**会话级**规则，
-   * 不写回设置页；两者都作为「工具栏规则」参与着色，并单独作为行过滤条件。
+   * 工具栏浮层的目标规则集：有档案的终端（SSH / 已保存串口 / 已保存 Telnet）
+   * 编辑档案级规则并写回 profile；本地终端 / 临时连接没有档案，改为维护
+   * **会话级**规则，不写回设置页；两者都作为「工具栏规则」参与着色，
+   * 并单独作为行过滤条件。
    */
-  const highlightUiRules = sshProfileId ? hostHighlightRules : sessionHighlightRules;
-  const highlightUiEnabled = sshProfileId ? hostHighlightEnabled : sessionHighlightEnabled;
+  const highlightUiRules = highlightProfileId ? hostHighlightRules : sessionHighlightRules;
+  const highlightUiEnabled = highlightProfileId ? hostHighlightEnabled : sessionHighlightEnabled;
 
   /**
    * 新增主机规则（对齐 Netcatty `addHostKeywordHighlightRule`）：
@@ -2250,15 +2264,16 @@ export function TerminalPane({
 
   /**
    * 工具栏规则写入：
-   * - SSH：持久化到主机档案（对齐 Netcatty HostKeywordHighlightPopover 的 onUpdateHost），
-   *   写回后本终端立即重绘，断开后由 status 门槛回落全局；
-   * - 本地 / 串口 / Telnet：只更新本会话的规则，不写设置页，避免行过滤误用全局规则。
+   * - 有档案（SSH / 已保存串口 / 已保存 Telnet）：持久化到主机档案（对齐
+   *   Netcatty HostKeywordHighlightPopover 的 onUpdateHost），写回后本终端
+   *   立即重绘，断开后由 status 门槛回落全局；
+   * - 本地 / 临时连接：只更新本会话的规则，不写设置页，避免行过滤误用全局规则。
    */
   function updateToolbarHighlightRules(patch: {
     enabled?: boolean;
     rules?: KeywordHighlightRule[];
   }) {
-    const profileId = sshProfileId;
+    const profileId = highlightProfileId;
     if (!profileId) {
       setSessionHighlightEnabled(patch.enabled ?? sessionHighlightEnabled);
       setSessionHighlightRules(patch.rules ?? sessionHighlightRules);
@@ -2336,7 +2351,7 @@ export function TerminalPane({
 
   /**
    * 规则来源：
-   * - 着色 = 全局规则 + 工具栏规则（SSH 主机级 / 其他终端会话级，均追加在后）；
+   * - 着色 = 全局规则 + 工具栏规则（档案级 / 无档案会话级，均追加在后）；
    * - 过滤 = 只用工具栏规则，不含设置页全局规则。
    * SSH 主机规则的开关随连接状态联动 —— 断开后回落全局。
    */
@@ -2345,8 +2360,8 @@ export function TerminalPane({
       resolveKeywordHighlightRuntime(
         highlightRules,
         highlightEnabled,
-        sshProfileId ? hostHighlightRules : sessionHighlightRules,
-        sshProfileId
+        highlightProfileId ? hostHighlightRules : sessionHighlightRules,
+        highlightProfileId
           ? hostHighlightEnabled && status === "connected"
           : sessionHighlightEnabled,
       ),
@@ -2357,7 +2372,7 @@ export function TerminalPane({
       hostHighlightEnabled,
       sessionHighlightRules,
       sessionHighlightEnabled,
-      sshProfileId,
+      highlightProfileId,
       status,
     ],
   );
@@ -4112,7 +4127,7 @@ export function TerminalPane({
                             </label>
                           </div>
                         </div>
-                        {!sshProfileId && (
+                        {!highlightProfileId && (
                           <div className="term-highlight-hint">
                             本类型终端没有主机级规则，这里的规则只作用于当前会话（不写回设置页）
                           </div>
@@ -4192,7 +4207,7 @@ export function TerminalPane({
                         <div className="term-highlight-scroll">
                           {highlightUiRules.length === 0 ? (
                             <div className="term-highlight-empty">
-                              {sshProfileId
+                              {highlightProfileId
                                 ? "此主机未定义自定义高亮规则"
                                 : "当前会话未定义高亮规则，可在下方添加"}
                             </div>
