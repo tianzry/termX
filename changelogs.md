@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-27 — 版本号 0.0.1 → 1.0.0
+
+- 背景：会话日志四轮修复（reveal / 懒建 / 导出名 / UI 三修+状态栏）全部实机验证通过，用户拍板发布版本定为 1.0.0。
+- 修改点：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 三处 version 字段改 1.0.0；`package-lock.json` 经 `npm install --package-lock-only` 同步版本（顺带带入此前本地 npm 产生的 peer 标记漂移）；`Cargo.lock` 由 cargo 自动同步 termx 包版本。全仓 grep 确认无其它 0.0.1 版本引用（127.0.0.1 等匹配为无关字面量）。
+- 门禁：cargo test --lib 1092✓ / cargo check✓ / test:run 85 文件 953✓ / npm build✓。
+- 后续：发版需打 `v1.0.0` tag 触发 release.yml（用户尚未指示，勿擅自 tag）。
+
+---
+
 ## 2026-12-27 — 会话日志操作提示改为底部固定状态栏
 
 - 背景：747782f 三处修正的追加项。原提示条（成功 notice / 错误 err）在表头上方条件渲染，出现与消失会顶动列表；用户要求改为页面底部常驻的固定状态栏。

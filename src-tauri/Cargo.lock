@@ -6708,7 +6708,7 @@ dependencies = [
 
 [[package]]
 name = "termx"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "argon2 0.5.3",
