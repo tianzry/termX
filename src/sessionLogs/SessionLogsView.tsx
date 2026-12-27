@@ -372,15 +372,15 @@ export function SessionLogsView() {
                   <div className="session-logs-cell col-actions">
                     <button
                       className="session-logs-row-action"
-                      title="系统打开"
-                      aria-label="系统打开"
+                      title="系统默认应用打开"
+                      aria-label="系统默认应用打开"
                       disabled={busy}
                       onClick={(e) => {
                         e.stopPropagation();
                         void openLog(log);
                       }}
                     >
-                      <Icon name="import" size={15} />
+                      <Icon name="external-link" size={15} />
                     </button>
                     <button
                       className="session-logs-row-action"

@@ -75,7 +75,7 @@ describe("会话日志列表：不渲染正文，单击只选中", () => {
     render(<SessionLogsView />);
     await screen.findByText("big.log");
 
-    fireEvent.click(screen.getByLabelText("系统打开"));
+    fireEvent.click(screen.getByLabelText("系统默认应用打开"));
     await waitFor(() => expect(api.openSessionLog).toHaveBeenCalledWith(log.id));
 
     fireEvent.click(screen.getByLabelText("打开所在文件夹"));

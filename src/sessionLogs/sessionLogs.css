@@ -285,7 +285,8 @@ div.session-logs-th {
 }
 
 .session-logs-cell.col-actions {
-  justify-content: flex-end;
+  /* 与「操作」表头左对齐；此前 flex-end 让按钮整体缩进错位。 */
+  justify-content: flex-start;
   gap: 4px;
 }
 

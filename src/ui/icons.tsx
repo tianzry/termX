@@ -80,6 +80,7 @@ export type IconName =
   | "check"
   | "arrow-right"
   | "import"
+  | "external-link"
   | "folder-open"
   | "upload"
   | "download"
@@ -617,6 +618,13 @@ const paths: Record<IconName, ReactElement> = {
       <path d="M12 3v12" />
       <path d="m8 11 4 4 4-4" />
       <path d="M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4" />
+    </>
+  ),
+  "external-link": (
+    <>
+      <path d="M15 3h6v6" />
+      <path d="M10 14 21 3" />
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
     </>
   ),
   "folder-open": (

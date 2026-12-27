@@ -25,17 +25,35 @@ fn is_timestamp_suffix(suffix: &str) -> bool {
         && bytes[10..16].iter().all(u8::is_ascii_digit)
 }
 
-/// 文件名 stem 去掉末尾 `_YYYYmmdd_HHMMSS` 后，把 `_` 换成空格作为标题 / 主机名。
-/// 只认严格时间戳后缀：用户手工放进来的文件不会被误切。
-fn title_from_stem(stem: &str, file_name: &str) -> String {
-    let base = stem
-        .len()
+/// 文件名 stem 去掉末尾 `_YYYYmmdd_HHMMSS` 后的头部；只认严格时间戳后缀。
+fn stem_head(stem: &str) -> &str {
+    stem.len()
         .checked_sub(TIMESTAMP_SUFFIX_LEN)
         .filter(|idx| stem.is_char_boundary(*idx))
         .filter(|idx| is_timestamp_suffix(&stem[*idx..]))
         .map(|idx| &stem[..idx])
         .filter(|head| !head.is_empty())
-        .unwrap_or(stem);
+        .unwrap_or(stem)
+}
+
+/// stem 头部若形如脱敏后的 IPv4（文件名净化把 `.` 一对一换成 `_`），
+/// 主机列还原点分十进制；其余沿用 `_`→空格 的展示标题。
+fn host_name_from_stem(stem: &str, file_name: &str) -> String {
+    let head = stem_head(stem);
+    let parts: Vec<&str> = head.split('_').collect();
+    let is_ipv4 = parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| p.len() <= 3 && !p.is_empty() && p.parse::<u8>().is_ok());
+    if is_ipv4 {
+        return parts.join(".");
+    }
+    title_from_stem(stem, file_name)
+}
+
+/// 展示标题：stem 去时间戳后把 `_` 换成空格。
+fn title_from_stem(stem: &str, file_name: &str) -> String {
+    let base = stem_head(stem);
     let title = base.replace('_', " ").trim().to_string();
     if title.is_empty() {
         file_name.to_string()
@@ -124,7 +142,7 @@ pub(crate) fn cast_log_from_file(dir: &Path, filename: &str) -> Option<SessionLo
         id: format!("cast:{filename}"),
         session_id: String::new(),
         host_id: None,
-        host_name: title.clone(),
+        host_name: host_name_from_stem(stem, filename),
         title,
         format: "asciicast".into(),
         path: filename.to_string(),
@@ -194,7 +212,7 @@ fn text_log_from_file(dir: &Path, filename: &str) -> Option<SessionLog> {
         id: format!("log:{filename}"),
         session_id: String::new(),
         host_id: None,
-        host_name: title.clone(),
+        host_name: host_name_from_stem(stem, filename),
         title,
         format: "text".into(),
         path: filename.to_string(),
@@ -1090,5 +1108,16 @@ mod tests {
             "prod web 2026"
         );
         assert_eq!(title_from_stem("", ".cast"), ".cast");
+    }
+
+    #[test]
+    fn host_name_restores_ipv4_only_for_valid_octets() {
+        assert_eq!(
+            host_name_from_stem("127_0_0_1_20261227_152536", "x.log"),
+            "127.0.0.1"
+        );
+        // 非法八位组不猜 IP，退回展示标题。
+        assert_eq!(host_name_from_stem("999_1_1_1_20261227_152536", "x.log"), "999 1 1 1");
+        assert_eq!(host_name_from_stem("prod_web_20261227_152536", "x.log"), "prod web");
     }
 }
