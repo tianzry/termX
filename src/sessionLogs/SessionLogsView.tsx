@@ -246,9 +246,6 @@ export function SessionLogsView() {
         </button>
       </header>
 
-      {err && <p className="session-logs-message error">{err}</p>}
-      {notice && <p className="session-logs-notice">{notice}</p>}
-
       <div className="session-logs-table-wrap">
         {visible.length > 0 && (
           <div className="session-logs-thead">
@@ -425,6 +422,13 @@ export function SessionLogsView() {
           )}
         </div>
       </div>
+
+      {/* 底部固定状态栏：常占位，错误优先于成功提示。 */}
+      <footer className="session-logs-statusbar" role="status">
+        <span className={err ? "session-logs-status error" : "session-logs-status"}>
+          {err || notice}
+        </span>
+      </footer>
 
       {deleteTarget && (
         <div

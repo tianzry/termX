@@ -4,6 +4,14 @@
 
 ---
 
+## 2026-12-27 — 会话日志操作提示改为底部固定状态栏
+
+- 背景：747782f 三处修正的追加项。原提示条（成功 notice / 错误 err）在表头上方条件渲染，出现与消失会顶动列表；用户要求改为页面底部常驻的固定状态栏。
+- 实现（SessionLogsView.tsx + sessionLogs.css）：删除 header 下两个条件 `<p>`，表格区之后新增 `<footer className="session-logs-statusbar" role="status">` 常渲染占位（min-height 26px、上边框分隔），单行文本错误优先于成功提示、超长省略号；`.session-logs-message*`/`.session-logs-notice` 旧样式随之删除。组件测试补一条：状态栏空态常渲染 + reveal 成功后栏内出现定位提示。
+- 门禁：test:run 953✓（+1）/ npm build✓。分支 main（747782f 已推送，禁 force push 故独立 commit）。
+
+---
+
 ## 2026-12-27 — 会话日志页三处修正：主机列还原点分 IP、系统默认应用打开图标、操作列左对齐
 
 - 主机列显示「127 0 0 1」与 vaults 配置「127.0.0.1」不一致：索引行的 host_name 由 `title_from_stem` 派生（stem 里 `_`→空格），而文件名净化把 `.` 一对一换成 `_`，IP 主机被空格化。修复（session_logs.rs）：新增 `host_name_from_stem`——stem 头部恰为 4 段 ≤3 位且每段可解析为 u8 的「数字_数字_数字_数字」时还原点分十进制，否则维持展示标题；`title_from_stem` 抽出 `stem_head` 共用去时间戳逻辑。展示标题列不受影响（仍带空格），仅主机列还原。单测覆盖合法 IP / 非法八位组（999 不猜）/ 普通主机名三态；既有 scan 测试断言 host_name="127.0.0.1" 由失败转通过，语义即修复目标。

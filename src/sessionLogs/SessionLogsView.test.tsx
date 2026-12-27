@@ -95,4 +95,19 @@ describe("会话日志列表：不渲染正文，单击只选中", () => {
     await waitFor(() => expect(api.deleteSessionLog).toHaveBeenCalledWith(log.id));
     expect(api.listSessionLogs).toHaveBeenCalledTimes(2);
   });
+
+  it("底部固定状态栏常渲染，动作成功后在栏内提示", async () => {
+    api.revealSessionLog.mockResolvedValue(undefined);
+
+    render(<SessionLogsView />);
+    await screen.findByText("big.log");
+    const bar = document.querySelector(".session-logs-statusbar");
+    expect(bar).toBeTruthy();
+    expect(bar?.textContent).toBe("");
+
+    fireEvent.click(screen.getByLabelText("打开所在文件夹"));
+    await waitFor(() =>
+      expect(bar?.textContent).toBe(`已在文件管理器中定位 ${log.path}`),
+    );
+  });
 });
