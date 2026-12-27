@@ -1776,7 +1776,9 @@ export function VaultView({
         .then((full) => {
           composerSecretRef.current = full.secret;
           if (
-            (cred.type === "password" || cred.type === "interactive") &&
+            (cred.type === "password" ||
+              cred.type === "interactive" ||
+              cred.type === "agent") &&
             full.secret
           ) {
             setPassMasked(true);
@@ -2020,7 +2022,8 @@ export function VaultView({
     try {
       // ── 凭据 upsert（先于 Profile，保证连接能解析到新凭据）──
       let secret: string | null = null;
-      if (effType === "password" || effType === "interactive") {
+      // 「自动选择」(agent) 的密码是 agent/默认密钥失败后的兜底凭据（auth.rs Agent 分支），同样要存。
+      if (effType === "password" || effType === "interactive" || effType === "agent") {
         if (d.password) secret = d.save_password ? d.password : null;
         else secret = d.save_password ? composerSecretRef.current : null; // 关「保存密码」= 删除已存口令
       } else if (effType === "key") {

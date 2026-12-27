@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-27 — 修复「自动选择」登录方式下密码不保存导致登录失败
+
+- 背景：用户反馈新建 SSH 主机时登录方式选「自动选择」、填了密码，保存后登录失败。核实属实，双端各断一环：①前端 VaultView 保存时 `secret` 只在 `effType === "password" || "interactive"` 分支取值，auto 映射为 `agent` 类型后输入的密码被静默丢弃（既不写 SecretStore，编辑回显掩码也不认 agent 类型）；②后端 auth.rs `CredentialType::Agent` 分支只走 `authenticate_with_agent_or_default_keys`（agent → ~/.ssh 默认密钥），完全忽略 `credential.secret`——即便存了密码也不会参与认证。agent/默认密钥都不可用时直接失败。
+- 修复：前端保存条件加入 `"agent"`（沿用 save_password 开关与 composerSecretRef 既有语义：没输入且曾存过则保留、关开关即删除），编辑回显掩码条件同步加 agent；后端 `authenticate_with_agent_or_default_keys` 新增 `password: Option<String>` 参数——agent 与默认密钥均失败后，若凭据带非空密码则做最后一次 `authenticate_password` 兜底，密码也失败仍返回密钥链路原始错误（agent_err/key_err 优先级逻辑不变，避免掩盖真实失败原因）。认证顺序即「自动选择」语义：agent → 默认密钥 → 密码。
+- 边界：bastion/forward/sftp 复用同一 authenticate 分发，agent 类型凭据现在也能带密码兜底（无密码行为与旧完全一致）；`interactive`（MFA）与 `password` 类型不受影响。
+- 踩坑经验：「UI 上有输入框 ≠ 保存链路会收这个字段」——凭据类表单要沿 输入→effectiveCredType→secret 取值→SecretStore→认证分发 全链路核对每个类型分支；本次前端条件少一个类型、后端 Agent 分支不读 secret，两处各自「合理」拼起来就是丢密码。兜底认证失败时要报主链路错误而不是兜底错误，否则用户看到的失败原因会误导排查。
+- 门禁：cargo test --lib ✓ / cargo check ✓ / test:run ✓ / npm build ✓（数字见 todo）。待人工：release exe 新建 auto 主机填密码 → 保存重开编辑框掩码回显 → 无 agent 环境下密码兜底登录成功。
+
+---
+
 ## 2026-12-27 — 版本号 0.0.1 → 1.0.0
 
 - 背景：会话日志四轮修复（reveal / 懒建 / 导出名 / UI 三修+状态栏）全部实机验证通过，用户拍板发布版本定为 1.0.0。

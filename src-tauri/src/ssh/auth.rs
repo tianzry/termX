@@ -216,7 +216,13 @@ pub async fn authenticate(
             check_auth_result(result)
         }
         CredentialType::Agent => {
-            authenticate_with_agent_or_default_keys(handle, credential.username, ctx).await
+            authenticate_with_agent_or_default_keys(
+                handle,
+                credential.username,
+                credential.secret,
+                ctx,
+            )
+            .await
         }
         CredentialType::None => {
             let result = handle
@@ -294,22 +300,42 @@ async fn authenticate_private_key(
 ///
 /// 默认密钥若加密会通过 `ctx` 在终端内索取 passphrase；ctx 为 None 时
 /// 加密的默认密钥被跳过（保留旧行为，避免 forward 场景死锁）。
+///
+/// 「自动选择」下用户填过密码时（credential.secret），agent 与默认密钥都失败后
+/// 用密码兜底；密码也失败则仍报密钥链路的原始错误，避免掩盖真实失败原因。
 pub async fn authenticate_with_agent_or_default_keys(
     handle: &mut client::Handle<SshHandler>,
     username: String,
+    password: Option<String>,
     ctx: Option<&AuthCtx>,
 ) -> AppResult<()> {
     let agent_err = match authenticate_with_agent(handle, username.clone()).await {
         Ok(()) => return Ok(()),
         Err(e) => e,
     };
-    match authenticate_with_default_keys(handle, username, ctx).await {
-        Ok(()) => Ok(()),
-        // default keys 完全没文件可试 → fallback 没条件走，agent_err 才是真正失败原因
-        // （Agent 凭证类型用户明确依赖 agent，丢掉 agent_err 会得到误导性的"默认密钥不存在"）。
-        Err(key_err) if key_err.code() == "ssh_default_keys_not_found" => Err(agent_err),
-        Err(key_err) => Err(key_err),
+    let key_err = match authenticate_with_default_keys(handle, username.clone(), ctx).await {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    // default keys 完全没文件可试 → fallback 没条件走，agent_err 才是真正失败原因
+    // （Agent 凭证类型用户明确依赖 agent，丢掉 agent_err 会得到误导性的"默认密钥不存在"）。
+    let primary = if key_err.code() == "ssh_default_keys_not_found" {
+        agent_err
+    } else {
+        key_err
+    };
+    if let Some(pw) = password.filter(|p| !p.is_empty()) {
+        let result = handle
+            .authenticate_password(username, pw)
+            .await
+            .map_err(|e| {
+                AppError::ssh("ssh_password_auth_failed", json!({ "err": e.to_string() }))
+            })?;
+        if result.success() {
+            return Ok(());
+        }
     }
+    Err(primary)
 }
 
 /// 用系统 SSH agent（$SSH_AUTH_SOCK / Pageant）尝试逐个 identity 认证。
