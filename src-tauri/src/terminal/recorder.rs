@@ -168,29 +168,57 @@ impl TextLogFormat {
 /// 会话日志状态：路径 + 开始时间，供工具栏显示「录制中」。
 pub struct ActiveTextLog {
     pub recorder: TextLogRecorder,
-    pub path: PathBuf,
     pub started_at_ms: i64,
     pub format: TextLogFormat,
 }
 
 impl ActiveTextLog {
+    /// 自动 / 模板命名日志：首字节才建文件，同名冲突以 `-N` 后缀避让。
     pub fn new(
         path: PathBuf,
         format: TextLogFormat,
         timestamps: bool,
     ) -> AppResult<Self> {
-        let recorder = TextLogRecorder::new(path.clone(), format, timestamps)?;
+        Self::build(path, format, timestamps, true)
+    }
+
+    /// 用户指定路径：首字节才建文件，届时覆盖旧文件（与旧 truncate 语义一致）。
+    pub fn new_overwrite(
+        path: PathBuf,
+        format: TextLogFormat,
+        timestamps: bool,
+    ) -> AppResult<Self> {
+        Self::build(path, format, timestamps, false)
+    }
+
+    fn build(
+        path: PathBuf,
+        format: TextLogFormat,
+        timestamps: bool,
+        dedup: bool,
+    ) -> AppResult<Self> {
+        let recorder = TextLogRecorder::build(path, format, timestamps, dedup)?;
         Ok(Self {
             recorder,
-            path,
             started_at_ms: chrono::Utc::now().timestamp_millis(),
             format,
         })
     }
+
+    /// 最终写入路径：懒建时同名避让可能加 `-N` 后缀，以 recorder 为准。
+    pub fn path(&self) -> &std::path::Path {
+        self.recorder.path()
+    }
 }
 
 pub struct TextLogRecorder {
-    writer: BufWriter<File>,
+    /// 请求的原始路径：避让后缀始终基于它递增，不叠加。
+    stem_path: PathBuf,
+    /// 实际写入路径（ensure_open 前等于 stem_path，冲突避让后可能带 `-N`）。
+    path: PathBuf,
+    dedup: bool,
+    /// 懒建：首字节到达才打开，空会话不落 0 字节文件。
+    writer: Option<BufWriter<File>>,
     format: TextLogFormat,
     timestamps: bool,
     start: Instant,
@@ -200,30 +228,99 @@ pub struct TextLogRecorder {
 
 impl TextLogRecorder {
     pub fn new(path: PathBuf, format: TextLogFormat, timestamps: bool) -> AppResult<Self> {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let file = opts.open(&path)?;
-        let mut writer = BufWriter::new(file);
-        if format == TextLogFormat::Html {
-            writeln!(
-                writer,
-                "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>session log</title></head><body><pre>"
-            )?;
-            writer.flush()?;
-        }
+        Self::build(path, format, timestamps, true)
+    }
+
+    pub fn new_overwrite(path: PathBuf, format: TextLogFormat, timestamps: bool) -> AppResult<Self> {
+        Self::build(path, format, timestamps, false)
+    }
+
+    fn build(
+        path: PathBuf,
+        format: TextLogFormat,
+        timestamps: bool,
+        dedup: bool,
+    ) -> AppResult<Self> {
+        // 不再在构造时创建文件：失败/无数据的会话不再留下 0 字节日志刷屏。
         Ok(Self {
-            writer,
+            stem_path: path.clone(),
+            path,
+            dedup,
+            writer: None,
             format,
             timestamps,
             start: Instant::now(),
             pending: Vec::new(),
             at_line_start: true,
         })
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// 首字节落盘点：`create_new` 原子占名，自动命名冲突时试 `<stem>-2.ext`…；
+    /// 用户指定路径（dedup=false）保持旧的覆盖语义。
+    fn ensure_open(&mut self) -> AppResult<()> {
+        if self.writer.is_some() {
+            return Ok(());
+        }
+        let mut candidate = self.stem_path.clone();
+        let mut n = 2u32;
+        let file = loop {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            match opts.open(&candidate) {
+                Ok(f) => break f,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && self.dedup => {
+                    if n > 100 {
+                        return Err(crate::error::AppError::other(
+                            "session_log_path_conflict",
+                            serde_json::json!({ "path": candidate.to_string_lossy() }),
+                        ));
+                    }
+                    let stem = self
+                        .stem_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("session");
+                    let ext = self
+                        .stem_path
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("log");
+                    let name = format!("{stem}-{n}.{ext}");
+                    candidate = match self.stem_path.parent() {
+                        Some(p) => p.join(name),
+                        None => PathBuf::from(name),
+                    };
+                    n += 1;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    match File::create(&self.stem_path) {
+                        Ok(f) => break f,
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+                Err(e) => return Err(e.into()),
+            }
+        };
+        self.path = candidate;
+        let mut writer = BufWriter::new(file);
+        if self.format == TextLogFormat::Html {
+            writeln!(
+                writer,
+                "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>session log</title></head><body><pre>"
+            )?;
+            writer.flush()?;
+        }
+        self.writer = Some(writer);
+        Ok(())
     }
 
     /// 与 asciicast 录制器相同的 UTF-8 跨 chunk 处理，但写文本而不是 JSON 事件。
@@ -243,7 +340,9 @@ impl TextLogRecorder {
         self.write_chunk(&chunk)?;
         self.pending.drain(..split);
         // 与 asciicast 保持一致：录制过程中即时可读，进程异常退出也不丢已写内容。
-        self.writer.flush()?;
+        if let Some(writer) = self.writer.as_mut() {
+            writer.flush()?;
+        }
         Ok(())
     }
 
@@ -257,6 +356,11 @@ impl TextLogRecorder {
         } else {
             cleaned
         };
+        self.ensure_open()?;
+        let writer = self
+            .writer
+            .as_mut()
+            .expect("ensure_open 成功后 writer 必存在");
         if self.timestamps {
             for piece in split_keep_newlines(&body) {
                 if piece.is_empty() {
@@ -265,7 +369,7 @@ impl TextLogRecorder {
                 if self.at_line_start && !piece.starts_with('\n') {
                     let elapsed = self.start.elapsed();
                     write!(
-                        self.writer,
+                        writer,
                         "[{:02}:{:02}:{:02}.{:03}] ",
                         elapsed.as_secs() / 3600,
                         (elapsed.as_secs() / 60) % 60,
@@ -273,11 +377,11 @@ impl TextLogRecorder {
                         elapsed.subsec_millis(),
                     )?;
                 }
-                self.writer.write_all(piece.as_bytes())?;
+                writer.write_all(piece.as_bytes())?;
                 self.at_line_start = piece.ends_with('\n');
             }
         } else {
-            self.writer.write_all(body.as_bytes())?;
+            writer.write_all(body.as_bytes())?;
         }
         Ok(())
     }
@@ -288,10 +392,13 @@ impl TextLogRecorder {
             self.write_chunk(&chunk)?;
             self.pending.clear();
         }
-        if self.format == TextLogFormat::Html {
-            writeln!(self.writer, "</pre></body></html>")?;
+        // 从未有过可写字节：不建文件，也不补 HTML 收尾。
+        if let Some(writer) = self.writer.as_mut() {
+            if self.format == TextLogFormat::Html {
+                writeln!(writer, "</pre></body></html>")?;
+            }
+            writer.flush()?;
         }
-        self.writer.flush()?;
         Ok(())
     }
 
@@ -666,5 +773,49 @@ mod tests {
         r.record(&[0xAD]).unwrap();
         r.finish().unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "中");
+    }
+
+    #[test]
+    fn text_log_creates_file_only_on_first_writable_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        // 全程零字节：finish 不建文件，杜绝 0 字节空日志刷屏。
+        let p = dir.path().join("empty.log");
+        let r = TextLogRecorder::new(p.clone(), TextLogFormat::Text, false).unwrap();
+        r.finish().unwrap();
+        assert!(!p.exists());
+        // 不完整 UTF-8 前缀在 record 阶段不触盘；finish 兜底落盘（与旧实现一致，半字符按 lossy 写）。
+        let p2 = dir.path().join("partial.log");
+        let mut r2 = TextLogRecorder::new(p2.clone(), TextLogFormat::Text, false).unwrap();
+        r2.record(&[0xE4]).unwrap();
+        assert!(!p2.exists());
+        r2.finish().unwrap();
+        assert_eq!(std::fs::read_to_string(&p2).unwrap(), "\u{FFFD}");
+    }
+
+    #[test]
+    fn text_log_dedup_avoids_existing_file_with_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.log");
+        std::fs::write(&p, b"keep").unwrap();
+        let mut r = TextLogRecorder::new(p.clone(), TextLogFormat::Text, false).unwrap();
+        r.record(b"new").unwrap();
+        let final_path = r.path().to_path_buf();
+        r.finish().unwrap();
+        assert_eq!(final_path, dir.path().join("s-2.log"));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "keep");
+        assert_eq!(std::fs::read_to_string(&final_path).unwrap(), "new");
+    }
+
+    #[test]
+    fn text_log_overwrite_variant_replaces_existing_on_first_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("pick.txt");
+        std::fs::write(&p, b"old").unwrap();
+        let mut r = TextLogRecorder::new_overwrite(p.clone(), TextLogFormat::Text, false).unwrap();
+        // 懒建：开始录制本身不动用户已有文件。
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "old");
+        r.record(b"new").unwrap();
+        r.finish().unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
     }
 }

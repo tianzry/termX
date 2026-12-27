@@ -152,7 +152,7 @@ fn active_text_log_names(state: &AppState) -> std::collections::HashSet<String> 
     for slot in ssh_slots {
         if let Ok(guard) = locked(&slot) {
             if let Some(active) = guard.as_ref() {
-                names.insert(recording_filename(&active.path));
+                names.insert(recording_filename(active.path()));
             }
         }
     }
@@ -165,7 +165,7 @@ fn active_text_log_names(state: &AppState) -> std::collections::HashSet<String> 
     for slot in lifecycle_slots {
         if let Ok(guard) = locked(&slot) {
             if let Some(active) = guard.as_ref() {
-                names.insert(recording_filename(&active.path));
+                names.insert(recording_filename(active.path()));
             }
         }
     }
@@ -621,7 +621,7 @@ fn manual_status_view(
     active: &crate::terminal::recorder::ActiveTextLog,
 ) -> ManualSessionLogStatus {
     ManualSessionLogStatus {
-        path: active.path.to_string_lossy().into_owned(),
+        path: active.path().to_string_lossy().into_owned(),
         started_at: active.started_at_ms,
         format: active.format.as_str().to_string(),
     }
@@ -664,7 +664,8 @@ pub fn start_manual_session_log_impl(
             ));
         }
     }
-    let active = crate::terminal::recorder::ActiveTextLog::new(target, fmt, timestamps)?;
+    // 用户显式选的路径：首字节到达时覆盖旧文件（与旧 truncate 语义一致），不做 -N 避让。
+    let active = crate::terminal::recorder::ActiveTextLog::new_overwrite(target, fmt, timestamps)?;
     let view = manual_status_view(&active);
     *guard = Some(active);
     Ok(view)
