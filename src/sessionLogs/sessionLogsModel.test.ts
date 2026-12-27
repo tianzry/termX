@@ -177,17 +177,34 @@ describe("sessionLogsModel", () => {
     expect(ids(logs)).toEqual(["b", "a", "c"]);
   });
 
-  it("导出文件名使用 host（或 title）+ started_at 时间戳", () => {
+  it("导出文件名优先沿用原始日志文件名（仅换扩展名）", () => {
+    expect(
+      sessionLogExportName(
+        log({
+          path: "127_0_0_1_20261227_152536.log",
+          host_name: "127 0 0 1",
+          title: "127 0 0 1",
+          started_at: new Date(2024, 0, 2, 3, 4, 5).getTime(),
+        }),
+        "txt",
+      ),
+    ).toBe("127_0_0_1_20261227_152536.txt");
+    expect(
+      sessionLogExportName(log({ path: "串口 COM4.log" }), "html"),
+    ).toBe("串口 COM4.html");
+  });
+
+  it("无原始文件名时导出名回退 host（或 title）+ started_at 时间戳", () => {
     const started = new Date(2024, 0, 2, 3, 4, 5).getTime();
     expect(
       sessionLogExportName(
-        log({ host_name: "prod web", title: "x", started_at: started }),
+        log({ path: "", host_name: "prod web", title: "x", started_at: started }),
         "txt",
       ),
     ).toBe("prod web_20240102_030405.txt");
     expect(
       sessionLogExportName(
-        log({ host_name: "", title: "my session", started_at: started }),
+        log({ path: "", host_name: "", title: "my session", started_at: started }),
         "html",
       ),
     ).toBe("my session_20240102_030405.html");
@@ -197,13 +214,13 @@ describe("sessionLogsModel", () => {
     const started = new Date(2024, 0, 2, 3, 4, 5).getTime();
     expect(
       sessionLogExportName(
-        log({ host_name: 'prod/web:*?"<>|', title: "", started_at: started }),
+        log({ path: "", host_name: 'prod/web:*?"<>|', title: "", started_at: started }),
         "cast",
       ),
     ).toBe("prod_web________20240102_030405.cast");
     expect(
       sessionLogExportName(
-        log({ host_name: "", title: "", started_at: started }),
+        log({ path: "", host_name: "", title: "", started_at: started }),
         "cast",
       ),
     ).toBe("session_20240102_030405.cast");

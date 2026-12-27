@@ -167,15 +167,18 @@ function timestampName(ms: number): string {
   )}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
-/** 导出文件名：`<host或title>_<YYYYmmdd_HHMMSS>.<format>`；非法字符换 `_`。 */
+/** 导出文件名：优先沿用原始日志文件名（仅换扩展名），保证与列表/磁盘一致；
+ *  无文件名（旧索引缺 path）才回退 `<host或title>_<YYYYmmdd_HHMMSS>.<format>`。 */
 export function sessionLogExportName(
   log: SessionLog,
   format: "cast" | "txt" | "html",
 ): string {
+  const sanitize = (value: string) =>
+    value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || "session";
+  const stem = log.path.trim().replace(/\.[^.]*$/, "");
+  if (stem) return `${sanitize(stem)}.${format}`;
   const raw = log.host_name.trim() || log.title.trim() || "session";
-  const safe =
-    raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || "session";
-  return `${safe}_${timestampName(log.started_at || Date.now())}.${format}`;
+  return `${sanitize(raw)}_${timestampName(log.started_at || Date.now())}.${format}`;
 }
 
 /** 列表时间：今天 HH:mm，否则 MM-DD HH:mm。 */
