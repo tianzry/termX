@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-12-27 — 修复会话日志「打开所在文件夹」概率性跳到我的文档（explorer /select 引号形态）
+
+- 背景：用户报会话日志页文件夹按钮概率性打开「我的文档」而非日志目录，并附猜测「串口 COM4 那份日志实际不存在、同会话存了两份」。实地核查：`~/.termX/logs/串口 COM4_20261114_063714.log` **存在**（0 字节）——「不存在」是跳错目录后的误判。复现规律：文件名无空格的行（127_0_0_1_*）正常、含空格的行（串口 COM4_*）必跳文档。
+- 根因（session_logs.rs reveal_in_file_manager）：Windows 用 `Command::new("explorer").arg(format!("/select,{path}"))`，Rust 在参数含空格时按标准引号规则把**整个参数**引号化（`"/select,C:\… 空格 \f.log"`）；explorer.exe 不用 CommandLineToArgvW 那套解析，识别不了被引号包裹的 `/select,` 前缀，把参数当无效路径退化打开默认目录（文档）。spawn 不等待退出码，前端照常显示成功 toast，故障静默。
+- 修复：新增平台无关 helper `explorer_select_token(path) -> Option<String>`，构造 explorer 认识的正确形态 `/select,"<路径>"`（只引路径段），Windows 分支改用 `raw_arg`；路径含双引号（explorer 引号语法无法表达）回 None，退化 `arg(parent)` 直接打开父目录（标准引号对纯路径参数无害）。helper 挂 `cfg(any(windows, test))` + 单测 explorer_select_token_quotes_only_path（无空格/含空格/含双引号三态）。mac（open -R）/linux（xdg-open 父目录）分支未动；全仓仅此一处 explorer 调用（grep 核实）。
+- 「同会话两份日志」核查结论：非重复写入。`serial_open` 单次调用在 `auto_session_log_path_for_profile_id → or_else(auto_session_log_path_for_temp)` 链上只取一个命名来源、建一个文件；两份文件来源不同（`COM4_*` 只能来自临时连接=端口名，`串口 COM4_*` 只能来自带 profileId 的档案连接=档案名），时间戳差 12 秒且均 0 字节——是两次不同的打开动作（如先临时连、后从已保存主机连），一次会话产不出两份。
+- 遗留可选优化（未做，待用户拍板）：日志文件在连接建立时即创建，失败/无数据会话留下 0 字节空文件刷屏列表；可改为首字节到达才建文件。
+- 踩坑经验：拉 explorer 传 `/select,路径` 永远不能用 Command::arg（含空格即被整体引号化而失效），必须 raw_arg 手拼 `/select,"路径"`；且 explorer 成功也常回非零退出码、spawn 后无从对账——「静默跳错目录」类问题要靠正确参数形态 + 边界回退，不能靠返回值判断。排查「文件不存在」先 `ls` 目标目录实证，跳错目录会让用户（和我）误判数据丢了。
+- 门禁：cargo test --lib 1088✓/0 失败（+1 单测）/ cargo check✓ / test:run 85 文件 951✓ / npm build✓。分支 fix/session-log-reveal-folder。
+
+---
+
 ## 2026-12-18 — mac 产物「应用已损坏」修复：bundle.macOS ad-hoc 签名 + CI 签名校验
 
 - 背景：CI 编译出的 mac 应用打开提示「已损坏」。用户在 mac 真机验证：tauri.conf.json 的 bundle 下加 macOS ad-hoc 签名身份即恢复正常。根因：此前 bundle 无 macOS 签名配置（signingIdentity 缺省 None），bundler 直接跳过 codesign；ARM64 macOS 要求可执行文件至少带 ad-hoc 签名，未签名产物被 Gatekeeper 判「已损坏」。

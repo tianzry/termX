@@ -362,9 +362,21 @@ fn reveal_in_file_manager(path: &Path) -> std::io::Result<()> {
     {
         // explorer 的 /select 参数要求「/select,路径」在同一次调用里；
         // 分开传两个参数会被当成「打开文件夹」而不是「选中文件」。
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path.to_string_lossy()))
-            .spawn()?;
+        match explorer_select_token(path) {
+            // 必须 raw_arg：Rust 的 arg() 在路径含空格时把整个参数引号化
+            // （"/select,C:\… 含空格 \f.log"），explorer 的非标准解析器识别不了
+            // 引号内的 /select, 前缀，会退化成打开「文档」目录——带空格的文件名
+            // （如「串口 COM4_*.log」）概率性踩坑。正确形态是只引路径段。
+            Some(token) => {
+                use std::os::windows::process::CommandExt;
+                std::process::Command::new("explorer").raw_arg(token).spawn()?;
+            }
+            // 路径含双引号时 explorer 无法表达，退化为直接打开父目录（标准引号规则可用）。
+            None => {
+                let parent = path.parent().unwrap_or(path);
+                std::process::Command::new("explorer").arg(parent).spawn()?;
+            }
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -376,6 +388,18 @@ fn reveal_in_file_manager(path: &Path) -> std::io::Result<()> {
         std::process::Command::new("xdg-open").arg(parent).spawn()?;
     }
     Ok(())
+}
+
+/// 构造 explorer 认识的 `/select,"<路径>"` 参数；路径含双引号时返回 None
+/// （explorer 的引号语法无法表达，调用方退化打开父目录）。
+/// 平台无关纯逻辑，Windows 测试门禁也编译（同 blur_effects_config 的防盲区模式）。
+#[cfg(any(target_os = "windows", test))]
+fn explorer_select_token(path: &Path) -> Option<String> {
+    let s = path.to_string_lossy();
+    if s.contains('"') {
+        return None;
+    }
+    Some(format!("/select,\"{s}\""))
 }
 
 /// 导出直接写目标文件：txt 走文件拷贝，html 在 Rust 侧读取并转义后写出。
@@ -1000,6 +1024,27 @@ mod tests {
         export_session_log_to_file_impl(&state, id, "html", html_target.to_str().unwrap())
             .unwrap();
         assert!(std::fs::metadata(&html_target).unwrap().len() > body.len() as u64);
+    }
+
+    /// explorer 参数构造在 Windows 测试门禁下真实编译：
+    /// 只引路径段（/select,"path"），含空格文件名不再退化成打开「文档」；
+    /// 含双引号的路径回 None 走父目录兜底。
+    #[test]
+    fn explorer_select_token_quotes_only_path() {
+        let plain = explorer_select_token(Path::new(r"C:\Users\a\.termX\logs\127_0_0_1.log"));
+        assert_eq!(
+            plain.as_deref(),
+            Some(r#"/select,"C:\Users\a\.termX\logs\127_0_0_1.log""#)
+        );
+        let spaced = explorer_select_token(Path::new(r"C:\Users\a\.termX\logs\串口 COM4_2026.log"));
+        assert_eq!(
+            spaced.as_deref(),
+            Some(r#"/select,"C:\Users\a\.termX\logs\串口 COM4_2026.log""#)
+        );
+        assert_eq!(
+            explorer_select_token(Path::new(r#"C:\logs\we"ird.log"#)),
+            None
+        );
     }
 
     #[test]
