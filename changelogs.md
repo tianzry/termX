@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-28 — 已保存本地 shell 主机高亮规则也持久化到 profile
+
+- 背景：承接上一条串口/Telnet 持久化。用户核实「本地 shell 保存的 profile 是否会存高亮规则」——原 `highlightProfileId` 派生只覆盖 ssh/serial/telnet，pty 落 null，即便本地 shell 主机带 `profileId`（workspaceModel Connector.kind="pty" 有该字段）仍维持会话级。用户确认需要纳入。
+- 修改点（纯前端 TerminalPane.tsx）：`highlightProfileId` 派生加 pty 分支——`tab.connector.kind === "pty" ? (tab.connector.profileId ?? null) : …`。快速终端无 profileId 仍为 null（会话级），已保存本地 shell 主机走 profile 的 keyword_highlight_* 字段。同步更新六处判定无关的注释文案（本地→快速终端）。读写链路、广播、运行时合成全部复用既有通路，无 schema/后端改动。
+- 踩坑经验：新增连接器类型接入 profile 持久化时，先确认该 connector 变体是否真的携带 profileId（pty 的 profileId 为可选，仅从已保存主机打开时有；快速终端没有），用 `?? null` 兜底让无档案场景自然回落会话级。
+- 门禁：test:run 85 文件 953✓ / npm build✓（纯前端，无 Rust 改动）。分支 feat/keyword-highlight-pty。待人工：已保存本地 shell 主机 → 浮层加规则 → 关闭重开仍在；快速终端仍会话级提示。
+
+---
+
 ## 2026-12-27 — 串口 / Telnet 会话内高亮规则持久化到主机档案
 
 - 背景：用户要求新建分支实现——会话里（工具栏高亮浮层）定义的高亮规则要保存到会话对应的 profile，关闭后重开仍生效。原实现只有 SSH 走档案持久化；串口 / Telnet 即便从已保存主机打开，浮层也只维护会话级 state，关窗即丢（提示语「本类型终端没有主机级规则」）。

@@ -399,11 +399,14 @@ export function TerminalPane({
   const isSsh = tab.connector.kind === "ssh";
   const sshProfileId = tab.connector.kind === "ssh" ? tab.connector.profileId : null;
   /**
-   * 高亮规则的持久化目标档案：SSH / 已保存串口 / 已保存 Telnet 都写回对应
-   * profile 的 keyword_highlight_* 字段；本地终端与临时连接无档案，维持会话级。
+   * 高亮规则的持久化目标档案：SSH / 已保存串口 / 已保存 Telnet / 已保存本地
+   * shell 主机都写回对应 profile 的 keyword_highlight_* 字段；快速终端与临时
+   * 连接无档案，维持会话级。
    */
   const highlightProfileId =
-    tab.connector.kind === "ssh"
+    tab.connector.kind === "pty"
+      ? (tab.connector.profileId ?? null)
+      : tab.connector.kind === "ssh"
       ? tab.connector.profileId
       : tab.connector.kind === "serial"
         ? (tab.connector.profileId ?? null)
@@ -562,7 +565,7 @@ export function TerminalPane({
   const [hostHighlightEnabled, setHostHighlightEnabled] = useState(false);
   const [hostHighlightRules, setHostHighlightRules] = useState<KeywordHighlightRule[]>([]);
   /**
-   * 无档案的终端（本地 / 临时串口 / 临时 Telnet）由工具栏浮层维护的会话级规则：
+   * 无档案的终端（快速终端 / 临时串口 / 临时 Telnet）由工具栏浮层维护的会话级规则：
    * 只追加着色，不写回设置页；行过滤也只认这一组规则。
    */
   const [sessionHighlightEnabled, setSessionHighlightEnabled] = useState(true);
@@ -588,8 +591,8 @@ export function TerminalPane({
   /**
    * 拉取本主机的高亮规则；主机编辑器保存后广播 profileId，已开终端重拉
    * （无需重启）。持久化目标 = highlightProfileId（SSH / 已保存串口 / 已保存
-   * Telnet 共用 profile 的 keyword_highlight_* 字段）；本地与临时连接恒为空，
-   * 只用全局规则 + 会话级规则。
+   * Telnet / 已保存本地 shell 主机共用 profile 的 keyword_highlight_* 字段）；
+   * 快速终端与临时连接恒为空，只用全局规则 + 会话级规则。
    */
   useEffect(() => {
     const profileId = highlightProfileId;
